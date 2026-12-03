@@ -212,9 +212,9 @@ int ftp_command(int sockfd, const char *cmd, const char *arg,
     int len;
 
     if (arg != NULL)
-        len = printf(line, sizeof(line), "%s %s\r\n", cmd, arg);
+        len = snprintf(line, sizeof(line), "%s %s\r\n", cmd, arg);
     else
-        len = printf(line, sizeof(line), "%s\r\n", cmd);
+        len = snprintf(line, sizeof(line), "%s\r\n", cmd);
 
     if (len < 0 || (size_t) len >= sizeof(line)) {
         fprintf(stderr, "Erro: comando %s demasiado grande\n", cmd);
@@ -266,7 +266,6 @@ int ftp_login(int sockfd, const ftp_url_t *url) {
     return 0;
 }
 
-int ftp_pasv(int sockfd, const ftp_url_t *url)
 
 int main(int argc, char *argv[]) {
     if (argc != 2) {
@@ -332,7 +331,6 @@ int main(int argc, char *argv[]) {
         close(sockfd);
         exit(-1);
     }
-
 
     close(sockfd);
     return 0;
