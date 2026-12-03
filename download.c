@@ -89,6 +89,39 @@ int parse_url(const char *raw_url, ftp_url_t *parsed) {
     return 0;
 }
 
+int save_file(int data_sockfd, const char *filename) {
+    FILE *fp = fopen(filename, "wb");
+    if (fp == NULL) {
+        perror("[Fase: Gravacao] Erro no fopen()");
+        return -1;
+    }
+
+    char buf[4096];
+    ssize_t bytes_read;
+
+    while ((bytes_read = read(data_sockfd, buf, sizeof(buf))) > 0) {
+        size_t bytes_written = fwrite(buf, 1, (size_t) bytes_read, fp);
+        if (bytes_written < (size_t) bytes_read) {
+            perror("[Fase: Gravacao] Erro no fwrite()");
+            fclose(fp);
+            return -1;
+        }
+    }
+
+    if (bytes_read < 0) {
+        perror("[Fase: Transferencia de Dados] Erro no read()");
+        fclose(fp);
+        return -1;
+    }
+
+    if (fclose(fp) != 0) {
+        perror("[Fase: Gravacao] Erro no fclose()");
+        return -1;
+    }
+
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
     if (argc != 2) {
         fprintf(stderr, "Uso: %s ftp://[<user>:<password>@]<host>/<url-path>\n", argv[0]);
