@@ -6,8 +6,11 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <ctype.h>
 
 #define FTP_CONTROL_PORT 21
+#define FTP_RESP_MAX 4096
+
 
 typedef struct {
     char user[128];
@@ -122,6 +125,149 @@ int save_file(int data_sockfd, const char *filename) {
     return 0;
 }
 
+int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
+    char acc[FTP_RESP_MAX];     /* acumula tudo o que foi lido */
+    size_t acc_len = 0;
+    size_t line_start = 0;      /* inicio da linha ainda nao processada */
+
+    while (1) {
+        /* Processar todas as linhas completas (terminadas em \r\n) no acumulador */
+        while (1) {
+            char *eol = NULL;
+            for (size_t i = line_start; i + 1 < acc_len; i++) {
+                if (acc[i] == '\r' && acc[i + 1] == '\n') {
+                    eol = &acc[i];
+                    break;
+                }
+            }
+            if (eol == NULL) break;     /* linha incompleta: ler mais dados */
+
+            size_t line_len = (size_t)(eol - &acc[line_start]);
+            const char *line = &acc[line_start];
+
+            /* Linha terminal: 3 digitos seguidos de espaco */
+            if (line_len >= 4 &&
+                isdigit((unsigned char) line[0]) &&
+                isdigit((unsigned char) line[1]) &&
+                isdigit((unsigned char) line[2]) &&
+                line[3] == ' ') {
+
+                int code = (line[0] - '0') * 100 +
+                           (line[1] - '0') * 10 +
+                           (line[2] - '0');
+
+                if (resp != NULL && resp_size > 0) {
+                    size_t total = (size_t)(eol - acc) + 2;   /* inclui \r\n */
+                    size_t n = (total < resp_size - 1) ? total : resp_size - 1;
+                    memcpy(resp, acc, n);
+                    resp[n] = '\0';
+                }
+                return code;
+            }
+
+            /* Linha intermedia (NNN-...) ou continuacao: avancar */
+            line_start = (size_t)(eol - acc) + 2;
+        }
+
+        if (acc_len >= sizeof(acc) - 1) {
+            fprintf(stderr, "Erro: resposta FTP demasiado grande\n");
+            return -1;
+        }
+
+        ssize_t n = read(sockfd, acc + acc_len, sizeof(acc) - 1 - acc_len);
+        if (n < 0) {
+            perror("[Fase: Controlo] Erro no read()");
+            return -1;
+        }
+        if (n == 0) {
+            fprintf(stderr, "Erro: ligacao fechada pelo servidor\n");
+            return -1;
+        }
+        acc_len += (size_t) n;
+    }
+}
+
+/* Envia todos os bytes (o write() pode escrever menos do que o pedido) */
+static int send_all(int sockfd, const char *data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = write(sockfd, data + sent, len - sent);
+        if (n < 0) {
+            perror("[Fase: Controlo] Erro no write()");
+            return -1;
+        }
+        sent += (size_t) n;
+    }
+    return 0;
+}
+
+/*
+ * Envia "<cmd> <arg>\r\n" (ou "<cmd>\r\n" se arg == NULL), le a resposta
+ * e valida o codigo. Devolve o codigo recebido, ou -1 em caso de erro.
+ * Se o codigo recebido != expected, escreve erro e devolve -1.
+ */
+int ftp_command(int sockfd, const char *cmd, const char *arg,
+                int expected, char *resp, size_t resp_size) {
+    char line[512];
+    int len;
+
+    if (arg != NULL)
+        len = printf(line, sizeof(line), "%s %s\r\n", cmd, arg);
+    else
+        len = printf(line, sizeof(line), "%s\r\n", cmd);
+
+    if (len < 0 || (size_t) len >= sizeof(line)) {
+        fprintf(stderr, "Erro: comando %s demasiado grande\n", cmd);
+        return -1;
+    }
+
+    if (send_all(sockfd, line, (size_t) len) < 0) return -1;
+
+    int code = read_ftp_response(sockfd, resp, resp_size);
+    if (code < 0) return -1;
+
+    if (code != expected) {
+        fprintf(stderr, "Erro: %s -> esperado %d, recebido %d\n%s",
+                cmd, expected, code, resp);
+        return -1;
+    }
+    return code;
+}
+
+/* Autenticacao + modo binario */
+int ftp_login(int sockfd, const ftp_url_t *url) {
+    char resp[FTP_RESP_MAX];
+    char line[512];
+    int code;
+
+    /* USER -> 331 (precisa de password) */
+    int len = snprintf(line, sizeof(line), "USER %s\r\n", url->user);
+    if (len < 0 || (size_t) len >= sizeof(line)) return -1;
+    if (send_all(sockfd, line, (size_t) len) < 0) return -1;
+    code = read_ftp_response(sockfd, resp, sizeof(resp));
+    if (code < 0) return -1;
+    printf("USER -> %s", resp);
+
+    if (code == 331) {
+        /* PASS -> 230 (login efetuado) */
+        if (ftp_command(sockfd, "PASS", url->password, 230,
+                        resp, sizeof(resp)) < 0) return -1;
+        printf("PASS -> %s", resp);
+    } else if (code != 230) {
+        /* 230 logo apos USER = servidor nao pede password; senao e erro */
+        fprintf(stderr, "Erro: USER -> esperado 331, recebido %d\n%s", code, resp);
+        return -1;
+    }
+
+    /* TYPE I -> 200 (modo binario) */
+    if (ftp_command(sockfd, "TYPE", "I", 200, resp, sizeof(resp)) < 0) return -1;
+    printf("TYPE I -> %s", resp);
+
+    return 0;
+}
+
+int ftp_pasv(int sockfd, const ftp_url_t *url)
+
 int main(int argc, char *argv[]) {
     if (argc != 2) {
         fprintf(stderr, "Uso: %s ftp://[<user>:<password>@]<host>/<url-path>\n", argv[0]);
@@ -169,14 +315,24 @@ int main(int argc, char *argv[]) {
     }
 
     // Ler a resposta do servidor
-    char buf[1024];
-    ssize_t bytes = read(sockfd, buf, sizeof(buf) - 1);
-    if (bytes > 0) {
-        buf[bytes] = '\0';
-        printf("Resposta do servidor:\n%s", buf);
-    } else {
-        perror("read()");
+   char resp[FTP_RESP_MAX];
+    int code = read_ftp_response(sockfd, resp, sizeof(resp));
+    if (code < 0) {
+        close(sockfd);
+        exit(-1);
     }
+    printf("Resposta do servidor:\n%s", resp);
+    if (code != 220) {
+        fprintf(stderr, "Erro: esperado 220, recebido %d\n", code);
+        close(sockfd);
+        exit(-1);
+    }
+
+    if (ftp_login(sockfd, &url) < 0) {
+        close(sockfd);
+        exit(-1);
+    }
+
 
     close(sockfd);
     return 0;
