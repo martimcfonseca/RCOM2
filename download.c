@@ -266,6 +266,47 @@ int ftp_login(int sockfd, const ftp_url_t *url) {
     return 0;
 }
 
+int parse_pasv_response(const char *resp, char *ip, size_t ip_size, int *port) {
+    const char *start = strchr(resp, '(');
+    if (start == NULL) {
+        fprintf(stderr, "Erro: resposta PASV sem '('\n");
+        return -1;
+    }
+
+    int h1, h2, h3, h4, p1, p2;
+    if (sscanf(start, "(%d,%d,%d,%d,%d,%d)", &h1, &h2, &h3, &h4, &p1, &p2) != 6) {
+        fprintf(stderr, "Erro: resposta PASV mal formada\n");
+        return -1;
+    }
+
+    int values[6] = {h1, h2, h3, h4, p1, p2};
+    for (int i = 0; i < 6; i++) {
+        if (values[i] < 0 || values[i] > 255) {
+            fprintf(stderr, "Erro: valor invalido na resposta PASV\n");
+            return -1;
+        }
+    }
+
+    int n = snprintf(ip, ip_size, "%d.%d.%d.%d", h1, h2, h3, h4);
+    if (n < 0 || (size_t) n >= ip_size) return -1;
+
+    *port = p1 * 256 + p2;
+
+    return 0;
+}
+
+int ftp_passive(int sockfd, char* ip, size_t ip_size, int* port){
+    char resp[FTP_RESP_MAX];
+    char line[] = "PASV";
+    int code;
+
+    if (ftp_command(sockfd, "PASV", NULL, 227, resp, sizeof(resp)) < 0) return -1;
+
+    return parse_pasv_response(resp, ip, ip_size, port);
+}
+
+
+
 
 int main(int argc, char *argv[]) {
     if (argc != 2) {
@@ -332,6 +373,35 @@ int main(int argc, char *argv[]) {
         exit(-1);
     }
 
+    char data_ip[16];
+    int data_port;
+    if (ftp_passive(sockfd,data_ip, sizeof(data_ip),&data_port) < 0) {
+        close(sockfd);
+        exit(-1);
+    }
+    printf("Data: %s:%d\n", data_ip, data_port);
+
+    int data_sockfd;
+    struct sockaddr_in data_server_addr;
+    bzero((char *) &data_server_addr, sizeof(data_server_addr));
+    data_server_addr.sin_family = AF_INET;
+    data_server_addr.sin_addr.s_addr = inet_addr(data_ip);
+    data_server_addr.sin_port = htons(data_port);
+
+    if ((data_sockfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+        perror("socket()");
+        close(sockfd);
+        exit(-1);
+    }
+
+    if (connect(data_sockfd, (struct sockaddr *) &data_server_addr, sizeof(data_server_addr)) < 0) {
+        perror("connect()");
+        close(data_sockfd);
+        close(sockfd);
+        exit(-1);
+    }
+
+    close(data_sockfd);
     close(sockfd);
     return 0;
 }
