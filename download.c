@@ -297,8 +297,8 @@ int parse_pasv_response(const char *resp, char *ip, size_t ip_size, int *port) {
 
 int ftp_passive(int sockfd, char* ip, size_t ip_size, int* port){
     char resp[FTP_RESP_MAX];
-    char line[] = "PASV";
-    int code;
+    // char line[] = "PASV"; Comentei estas variaveis porque nao estavam a ser usadas e davam erro a compilar
+    // int code;
 
     if (ftp_command(sockfd, "PASV", NULL, 227, resp, sizeof(resp)) < 0) return -1;
 
@@ -306,6 +306,75 @@ int ftp_passive(int sockfd, char* ip, size_t ip_size, int* port){
 }
 
 
+// Pede o ficheiro, grava-o localmente e valida o fim da transferencia
+int ftp_retr(int sockfd, int data_sockfd, const ftp_url_t *url) {
+    char resp[FTP_RESP_MAX];
+    char line[600];
+
+    // Enviar RETR <url_path> e validar o codigo 150 ou o codigo 125
+    int len = snprintf(line, sizeof(line), "RETR %s\r\n", url->url_path);
+    if (len < 0 || (size_t) len >= sizeof(line)) {
+        fprintf(stderr, "Erro [Fase: Pedido RETR]: caminho do ficheiro demasiado grande\n");
+        close(data_sockfd);
+        return -1;
+    }
+    if (send_all(sockfd, line, (size_t) len) < 0) {
+        close(data_sockfd);
+        return -1;
+    }
+
+    int code = read_ftp_response(sockfd, resp, sizeof(resp));
+    if (code < 0) {
+        fprintf(stderr, "Erro [Fase: Pedido RETR]: falha ao ler resposta do servidor\n");
+        close(data_sockfd);
+        return -1;
+    }
+    if (code != 150 && code != 125) {
+        fprintf(stderr, "Erro [Fase: Pedido RETR]: esperado 150 ou 125, recebido %d\n%s", code, resp);
+        close(data_sockfd);
+        return -1;
+    }
+    printf("RETR -> %s", resp);
+
+    // Ler dados do socket de dados e gravar no ficheiro local
+    printf("A descarregar '%s'...\n", url->filename);
+    if (save_file(data_sockfd, url->filename) < 0) {
+        fprintf(stderr, "Erro [Fase: Transferencia/Gravacao]: falha ao guardar '%s'\n", url->filename);
+        close(data_sockfd);
+        return -1;
+    }
+
+    // Fechar canal de dados e confirmar que se recebeu uma resposta com o codigo 226
+    close(data_sockfd);
+
+    code = read_ftp_response(sockfd, resp, sizeof(resp));
+    if (code < 0) {
+        fprintf(stderr, "Erro [Fase: Confirmacao de Transferencia]: falha ao ler resposta final\n");
+        return -1;
+    }
+    if (code != 226) {
+        fprintf(stderr, "Erro [Fase: Confirmacao de Transferencia]: esperado 226, recebido %d\n%s", code, resp);
+        return -1;
+    }
+    printf("Transferencia -> %s", resp);
+
+    return 0;
+}
+
+// Encerra a sessao FTP e fecha o socket de controlo
+int ftp_quit(int sockfd) {
+    char resp[FTP_RESP_MAX];
+
+    if (ftp_command(sockfd, "QUIT", NULL, 221, resp, sizeof(resp)) < 0) {
+        fprintf(stderr, "Erro [Fase: Termino de Sessao]: falha ao encerrar ligacao FTP\n");
+        close(sockfd);
+        return -1;
+    }
+    printf("QUIT -> %s", resp);
+
+    close(sockfd);
+    return 0;
+}
 
 
 int main(int argc, char *argv[]) {
@@ -355,7 +424,7 @@ int main(int argc, char *argv[]) {
     }
 
     // Ler a resposta do servidor
-   char resp[FTP_RESP_MAX];
+    char resp[FTP_RESP_MAX];
     int code = read_ftp_response(sockfd, resp, sizeof(resp));
     if (code < 0) {
         close(sockfd);
@@ -401,7 +470,17 @@ int main(int argc, char *argv[]) {
         exit(-1);
     }
 
-    close(data_sockfd);
-    close(sockfd);
+    // Descarregar o ficheiro
+    if (ftp_retr(sockfd, data_sockfd, &url) < 0) {
+        close(sockfd);
+        exit(-1);
+    }
+
+    // Encerrar a sessao FTP
+    if (ftp_quit(sockfd) < 0) {
+        exit(-1);
+    }
+
+    printf("Sucesso: o ficheiro '%s' foi guardado na diretoria atual.\n", url.filename);
     return 0;
 }
