@@ -1,0 +1,6 @@
+ Ip's e mac adresses:
+
+tux53.if_e1: IP 172.16.50.1 | MAC ec:75:0c:c2:51:4b
+tux54.if_e1: IP 172.16.50.254 | MAC ec:75:0c:c2:10:59
+tux54.if_e2: IP 172.16.51.253 | MAC ec:75:0c:c2:17:3e
+tux52.if_e1: IP 172.16.51.1 | MAC ec:75:0c:c2:10:4b
