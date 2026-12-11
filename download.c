@@ -36,7 +36,6 @@ int parse_url(const char *raw_url, ftp_url_t *parsed) {
         return -1;
     }
 
-    // Verificar se existem credenciais (<user>:<password>@) antes da primeira '/' , se não, usamos anonymous
     const char *at_sign = NULL;
     for (const char *p = position; p < first_slash; p++) {
         if (*p == '@') at_sign = p;
@@ -129,9 +128,9 @@ int save_file(int data_sockfd, const char *filename) {
 }
 
 int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
-    char acc[FTP_RESP_MAX];     /* acumula tudo o que foi lido */
+    char acc[FTP_RESP_MAX];     
     size_t acc_len = 0;
-    size_t line_start = 0;      /* inicio da linha ainda nao processada */
+    size_t line_start = 0;     
 
     while (1) {
         /* Processar todas as linhas completas (terminadas em \r\n) no acumulador */
@@ -143,7 +142,7 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
                     break;
                 }
             }
-            if (eol == NULL) break;     /* linha incompleta: ler mais dados */
+            if (eol == NULL) break;
 
             size_t line_len = (size_t)(eol - &acc[line_start]);
             const char *line = &acc[line_start];
@@ -168,7 +167,6 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
                 return code;
             }
 
-            /* Linha intermedia (NNN-...) ou continuacao: avancar */
             line_start = (size_t)(eol - acc) + 2;
         }
 
@@ -190,7 +188,6 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
     }
 }
 
-/* Envia todos os bytes (o write() pode escrever menos do que o pedido) */
 static int send_all(int sockfd, const char *data, size_t len) {
     size_t sent = 0;
     while (sent < len) {
@@ -204,11 +201,6 @@ static int send_all(int sockfd, const char *data, size_t len) {
     return 0;
 }
 
-/*
- * Envia "<cmd> <arg>\r\n" (ou "<cmd>\r\n" se arg == NULL), le a resposta
- * e valida o codigo. Devolve o codigo recebido, ou -1 em caso de erro.
- * Se o codigo recebido != expected, escreve erro e devolve -1.
- */
 int ftp_command(int sockfd, const char *cmd, const char *arg,
                 int expected, char *resp, size_t resp_size) {
     char line[512];
@@ -237,13 +229,11 @@ int ftp_command(int sockfd, const char *cmd, const char *arg,
     return code;
 }
 
-/* Autenticacao + modo binario */
 int ftp_login(int sockfd, const ftp_url_t *url) {
     char resp[FTP_RESP_MAX];
     char line[512];
     int code;
 
-    /* USER -> 331 (precisa de password) */
     int len = snprintf(line, sizeof(line), "USER %s\r\n", url->user);
     if (len < 0 || (size_t) len >= sizeof(line)) return -1;
     if (send_all(sockfd, line, (size_t) len) < 0) return -1;
@@ -252,17 +242,14 @@ int ftp_login(int sockfd, const ftp_url_t *url) {
     printf("USER -> %s", resp);
 
     if (code == 331) {
-        /* PASS -> 230 (login efetuado) */
         if (ftp_command(sockfd, "PASS", url->password, 230,
                         resp, sizeof(resp)) < 0) return -1;
         printf("PASS -> %s", resp);
     } else if (code != 230) {
-        /* 230 logo apos USER = servidor nao pede password; senao e erro */
         fprintf(stderr, "Erro: USER -> esperado 331, recebido %d\n%s", code, resp);
         return -1;
     }
 
-    /* TYPE I -> 200 (modo binario) */
     if (ftp_command(sockfd, "TYPE", "I", 200, resp, sizeof(resp)) < 0) return -1;
     printf("TYPE I -> %s", resp);
 
@@ -300,8 +287,6 @@ int parse_pasv_response(const char *resp, char *ip, size_t ip_size, int *port) {
 
 int ftp_passive(int sockfd, char* ip, size_t ip_size, int* port){
     char resp[FTP_RESP_MAX];
-    // char line[] = "PASV"; Comentei estas variaveis porque nao estavam a ser usadas e davam erro a compilar
-    // int code;
 
     if (ftp_command(sockfd, "PASV", NULL, 227, resp, sizeof(resp)) < 0) return -1;
 
@@ -309,12 +294,10 @@ int ftp_passive(int sockfd, char* ip, size_t ip_size, int* port){
 }
 
 
-// Pede o ficheiro, grava-o localmente e valida o fim da transferencia
 int ftp_retr(int sockfd, int data_sockfd, const ftp_url_t *url) {
     char resp[FTP_RESP_MAX];
     char line[600];
 
-    // Enviar RETR <url_path> e validar o codigo 150 ou o codigo 125
     int len = snprintf(line, sizeof(line), "RETR %s\r\n", url->url_path);
     if (len < 0 || (size_t) len >= sizeof(line)) {
         fprintf(stderr, "Erro [Fase: Pedido RETR]: caminho do ficheiro demasiado grande\n");
@@ -339,7 +322,6 @@ int ftp_retr(int sockfd, int data_sockfd, const ftp_url_t *url) {
     }
     printf("RETR -> %s", resp);
 
-    // Ler dados do socket de dados e gravar no ficheiro local
     printf("A descarregar '%s'...\n", url->filename);
     if (save_file(data_sockfd, url->filename) < 0) {
         fprintf(stderr, "Erro [Fase: Transferencia/Gravacao]: falha ao guardar '%s'\n", url->filename);
@@ -347,7 +329,6 @@ int ftp_retr(int sockfd, int data_sockfd, const ftp_url_t *url) {
         return -1;
     }
 
-    // Fechar canal de dados e confirmar que se recebeu uma resposta com o codigo 226
     close(data_sockfd);
 
     code = read_ftp_response(sockfd, resp, sizeof(resp));
@@ -364,7 +345,6 @@ int ftp_retr(int sockfd, int data_sockfd, const ftp_url_t *url) {
     return 0;
 }
 
-// Encerra a sessao FTP e fecha o socket de controlo
 int ftp_quit(int sockfd) {
     char resp[FTP_RESP_MAX];
 
@@ -398,7 +378,6 @@ int main(int argc, char *argv[]) {
     printf("  Path     : %s\n", url.url_path);
     printf("  Filename : %s\n\n", url.filename);
 
-    // Resolver DNS (parte tirada do getip.c que nos davam no exemplo)
     struct hostent *h = gethostbyname(url.host);
     if (h == NULL) {
         herror("gethostbyname()");
@@ -408,7 +387,6 @@ int main(int argc, char *argv[]) {
     char *server_ip = inet_ntoa(*((struct in_addr *) h->h_addr_list[0]));
     printf("Host: %s | IP: %s\n", h->h_name, server_ip);
 
-    // Configurar endereco TCP na porta 21 (parte tirada do clientTCP.c do exemplo)
     int sockfd;
     struct sockaddr_in server_addr;
     bzero((char *) &server_addr, sizeof(server_addr));
@@ -426,7 +404,6 @@ int main(int argc, char *argv[]) {
         exit(-1);
     }
 
-    // Ler a resposta do servidor
     char resp[FTP_RESP_MAX];
     int code = read_ftp_response(sockfd, resp, sizeof(resp));
     if (code < 0) {
@@ -473,13 +450,11 @@ int main(int argc, char *argv[]) {
         exit(-1);
     }
 
-    // Descarregar o ficheiro
     if (ftp_retr(sockfd, data_sockfd, &url) < 0) {
         close(sockfd);
         exit(-1);
     }
 
-    // Encerrar a sessao FTP
     if (ftp_quit(sockfd) < 0) {
         exit(-1);
     }
