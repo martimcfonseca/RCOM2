@@ -37,7 +37,10 @@ int parse_url(const char *raw_url, ftp_url_t *parsed) {
     }
 
     // Verificar se existem credenciais (<user>:<password>@) antes da primeira '/' , se não, usamos anonymous
-    const char *at_sign = strrchr(position, '@');
+    const char *at_sign = NULL;
+    for (const char *p = position; p < first_slash; p++) {
+        if (*p == '@') at_sign = p;
+    }
     const char *host_start = position;
 
     if (at_sign != NULL && at_sign < first_slash) {
