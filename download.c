@@ -68,7 +68,6 @@ int parse_url(const char *raw_url, ftp_url_t *parsed) {
         strcpy(parsed->password, "anonymous@");
     }
 
-    // Extrair o host
     size_t host_len = first_slash - host_start;
     if (host_len == 0 || host_len >= sizeof(parsed->host)) {
         fprintf(stderr, "Erro: hostname invalido no URL\n");
@@ -77,12 +76,10 @@ int parse_url(const char *raw_url, ftp_url_t *parsed) {
     strncpy(parsed->host, host_start, host_len);
     parsed->host[host_len] = '\0';
 
-    // Extrair o url path (sem a '/' inicial)
     const char *path_start = first_slash + 1;
     if (strlen(path_start) >= sizeof(parsed->url_path)) return -1;
     strcpy(parsed->url_path, path_start);
 
-    // Extrair nome do ficheiro local (tudo apos a ultima '/')
     const char *last_slash = strrchr(parsed->url_path, '/');
     const char *fname = (last_slash != NULL) ? (last_slash + 1) : parsed->url_path;
     if (strlen(fname) == 0 || strlen(fname) >= sizeof(parsed->filename)) {
@@ -133,7 +130,6 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
     size_t line_start = 0;     
 
     while (1) {
-        /* Processar todas as linhas completas (terminadas em \r\n) no acumulador */
         while (1) {
             char *eol = NULL;
             for (size_t i = line_start; i + 1 < acc_len; i++) {
@@ -147,7 +143,6 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
             size_t line_len = (size_t)(eol - &acc[line_start]);
             const char *line = &acc[line_start];
 
-            /* Linha terminal: 3 digitos seguidos de espaco */
             if (line_len >= 4 &&
                 isdigit((unsigned char) line[0]) &&
                 isdigit((unsigned char) line[1]) &&
@@ -159,7 +154,7 @@ int read_ftp_response(int sockfd, char *resp, size_t resp_size) {
                            (line[2] - '0');
 
                 if (resp != NULL && resp_size > 0) {
-                    size_t total = (size_t)(eol - acc) + 2;   /* inclui \r\n */
+                    size_t total = (size_t)(eol - acc) + 2;   
                     size_t n = (total < resp_size - 1) ? total : resp_size - 1;
                     memcpy(resp, acc, n);
                     resp[n] = '\0';
